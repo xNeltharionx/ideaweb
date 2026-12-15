@@ -127,6 +127,12 @@ button{cursor:pointer}
 .toast[hidden]{display:none}
 .dragover::after{content:"Drop to add";position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:24px;display:grid;place-items:center;font-size:28px;font-weight:700;color:var(--acc);background:color-mix(in srgb,var(--bg) 85%,transparent);z-index:70;pointer-events:none}
 #amsg{font-size:14px;color:var(--mute);margin:0}#amsg.err{color:#d83a2c}
+.gal{display:flex;flex-direction:column;gap:10px}
+.aud{border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;font-weight:600;overflow-wrap:anywhere}.aud audio{width:100%}
+.badge{position:absolute;right:10px;top:10px;background:#000b;color:#fff;font-size:12px;font-weight:600;padding:3px 8px;border-radius:999px}
+.pfoot{position:sticky;bottom:calc(-30px - env(safe-area-inset-bottom));margin:auto -18px calc(-30px - env(safe-area-inset-bottom));padding:12px 18px calc(14px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px}
+.pfoot .btn{min-width:120px}
+.cprev{display:flex;gap:6px}
 </style></head><body>
 
 <header class="top" id="top">
@@ -142,7 +148,7 @@ button{cursor:pointer}
  </div>
  <div class="row2">
   <div class="chips" id="chips"></div>
-  <select id="ftype" aria-label="Type filter"><option value="all">All types</option><option value="note">Notes</option><option value="link">Links</option><option value="image">Images</option><option value="video">Videos</option><option value="file">Files</option></select>
+  <select id="ftype" aria-label="Type filter"><option value="all">All types</option><option value="note">Notes</option><option value="link">Links</option><option value="image">Images</option><option value="video">Videos</option><option value="audio">Audio</option><option value="file">Files</option></select>
  </div>
  <div class="status" id="status"></div>
 </header>
@@ -164,7 +170,7 @@ button{cursor:pointer}
 <div id="sheet" class="modal" hidden><div class="box" role="dialog" aria-label="Add idea">
  <h2>New idea <button class="x" data-close="sheet" aria-label="Close">×</button></h2>
  <textarea id="ctext" class="in" placeholder="Type a thought, paste a link, or paste an image…"></textarea>
- <div class="drop"><span id="cprev"></span><div style="flex:1"><span id="cfname">Add an image, video or file</span></div><button class="btn" id="cpick" type="button">Choose</button><input type="file" id="cfile" hidden></div>
+ <div class="drop"><span id="cprev"></span><div style="flex:1"><span id="cfname">Add videos, images, audio or files</span></div><button class="btn" id="cpick" type="button">Choose</button><input type="file" id="cfile" multiple hidden></div>
  <input id="ctitle" class="in" placeholder="Title (optional)">
  <div class="lab">Categories</div>
  <div class="tagrow" id="ccats"></div>
@@ -201,6 +207,7 @@ button{cursor:pointer}
 <aside id="panel" class="panel" hidden aria-label="Idea details">
  <div class="ph"><button class="x" id="pclose" aria-label="Close">×</button><span class="kind" id="ptype"></span><button id="pdel">Delete</button></div>
  <div id="pmedia"></div>
+ <button class="btn" id="pattach" type="button">+ Attach video, images or audio</button><input type="file" id="pfile" multiple accept="video/*,image/*,audio/*" hidden>
  <input id="ptitle" class="in" placeholder="Untitled">
  <input id="purl" class="in" placeholder="https://…" aria-label="Link">
  <textarea id="ptext" class="in" placeholder="Notes, why you saved this…"></textarea>
@@ -211,6 +218,7 @@ button{cursor:pointer}
  <div class="cl"><input id="psearch" class="in" placeholder="Connect to another idea…"><input id="plabel" class="in" placeholder="Label" style="max-width:38%"></div>
  <div class="res" id="pres"></div>
  <div class="pdate" id="pdate"></div>
+ <div class="pfoot"><span class="kind" id="psaved">Saved</span><button class="btn primary" id="pdone">Done</button></div>
 </aside>
 <div id="toast" class="toast" hidden></div>
 
@@ -223,7 +231,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COLORS=['#ff5a36','#ffb020','#22b573','#14a3c7','#2f5bff','#8a5cff','#ff4fa3','#a07850','#00a693','#5b5b66'];
 const STARTER=[['Visual','#ff5a36'],['Story','#8a5cff'],['Sound','#14a3c7'],['Product','#22b573'],['Words','#ffb020'],['Random','#5b5b66']];
-const TYPES={note:'Note',link:'Link',image:'Image',video:'Video',file:'File'};
+const TYPES={note:'Note',link:'Link',image:'Image',video:'Video',audio:'Audio',file:'File'};
 const SOURCES=[[/tiktok\.com$/,'TikTok video'],[/(youtube\.com|youtu\.be)$/,'YouTube video'],[/instagram\.com$/,'Instagram post'],[/(pinterest\.[a-z.]+|pin\.it)$/,'Pinterest pin'],[/(^|\.)(x|twitter)\.com$/,'Post on X'],[/spotify\.com$/,'Spotify track'],[/vimeo\.com$/,'Vimeo video']];
 const cfg=window.IW_CONFIG||{};
 const S={ideas:new Map(),cats:new Map(),view:'grid',fcat:'all',ftype:'all',q:'',open:null,hubs:true,since:null,owner:null,email:''};
@@ -282,19 +290,24 @@ async function pull(){if(!sb||!uid||!navigator.onLine||pulling)return;pulling=tr
  catch(e){console.warn(e);status('Couldn’t sync just now. Your changes are safe on this device.')}
  finally{pulling=false;syncUI()}}
 async function uploadPending(q){
- const blob=await idbGet('blobs',q.id);const cur=S.ideas.get(q.id);
- if(!blob){if(cur&&cur.asset&&!cur.asset.pending)q.data.asset=cur.asset;else delete q.data.asset;return}
- const name=(q.data.asset.name||'file').replace(/[^\w.\-]+/g,'_').slice(-80)||'file',path=uid+'/'+q.id+'/'+name;
- const {error}=await sb.storage.from('media').upload(path,blob,{contentType:blob.type||q.data.asset.ct||'application/octet-stream',upsert:true});if(error)throw error;
- q.data.asset={path,ct:blob.type||q.data.asset.ct||'',name:q.data.asset.name||name,size:blob.size};
- if(cur)S.ideas.set(q.id,{...cur,asset:q.data.asset});
- await idbDel('blobs',q.id);saveQ();saveCache();signSoon()}
+ const files=filesOf(q.data).map(f=>({...f}));
+ for(const f of files){if(!f.pending)continue;
+  let key=q.id+':'+f.k,blob=await idbGet('blobs',key);if(!blob){key=q.id;blob=await idbGet('blobs',key)}
+  if(!blob){const cur=S.ideas.get(q.id),cf=cur&&filesOf(cur).find(x=>x.k===f.k&&!x.pending);if(cf)Object.assign(f,cf);else f.lost=true;delete f.pending;continue}
+  const name=(f.name||'file').replace(/[^\w.\-]+/g,'_').slice(-80)||'file',path=uid+'/'+q.id+'/'+f.k+'-'+name;
+  const {error}=await sb.storage.from('media').upload(path,blob,{contentType:blob.type||f.ct||'application/octet-stream',upsert:true});if(error)throw error;
+  Object.assign(f,{path,ct:blob.type||f.ct||'',size:blob.size});delete f.pending;
+  try{await idbDel('blobs',key)}catch(e){}}
+ q.data.files=files.filter(f=>!f.lost);delete q.data.asset;
+ const cur=S.ideas.get(q.id);
+ if(cur){const merged=filesOf(cur).map(x=>{const u=q.data.files.find(y=>y.k===x.k);return u&&!u.pending?u:x});const n={...cur,files:merged};delete n.asset;S.ideas.set(q.id,n)}
+ saveQ();saveCache();signSoon()}
 let retry=null;
 async function flush(){
  if(flushing||!sb||!uid||!navigator.onLine||!Q.length){syncUI();return}
  flushing=true;syncUI();
  try{while(Q.length){const q=Q[0];
-   if(q.t==='ideas'&&q.data&&q.data.asset&&q.data.asset.pending)await uploadPending(q);
+   if(q.t==='ideas'&&q.data&&filesOf(q.data).some(f=>f.pending))await uploadPending(q);
    const {error}=await sb.from(q.t).upsert({user_id:uid,id:q.id,data:q.data||{},deleted:!q.data},{onConflict:'user_id,id'});
    if(error)throw error;
    Q=Q.filter(x=>x!==q);saveQ()}}
@@ -302,13 +315,13 @@ async function flush(){
  finally{flushing=false;syncUI()}}
 let signT;function signSoon(){clearTimeout(signT);signT=setTimeout(signMissing,300)}
 async function signMissing(){if(!sb||!uid||!navigator.onLine)return;
- const need=[...new Set([...S.ideas.values()].map(i=>i.asset&&!i.asset.pending&&i.asset.path).filter(p=>p&&!(urls.get(p)&&urls.get(p).exp>Date.now()+3600e3)))];
+ const need=[...new Set([...S.ideas.values()].flatMap(i=>filesOf(i).map(f=>!f.pending&&f.path)).filter(p=>p&&!(urls.get(p)&&urls.get(p).exp>Date.now()+3600e3)))];
  for(let i=0;i<need.length;i+=100){const {data,error}=await sb.storage.from('media').createSignedUrls(need.slice(i,i+100),7*86400);if(error){console.warn(error);return}
   (data||[]).forEach(d=>{if(d.signedUrl&&d.path)urls.set(d.path,{url:d.signedUrl,exp:Date.now()+6.5*86400e3})})}
  if(need.length){saveCache();schedule()}}
 function syncUI(){const b=$('#sync'),t=b.querySelector('span');let cls='',txt;
  if(!sb)txt='Local only';else if(!uid){txt='Sign in to sync';cls='off'}else if(!navigator.onLine){txt='Offline';cls='off'}else if(flushing||Q.length||pulling){txt='Syncing…';cls='busy'}else{txt='Synced';cls='ok'}
- b.className=cls;t.textContent=txt;$('#aq').textContent=Q.length?Q.length+' change'+(Q.length>1?'s':'')+' waiting to upload':'All changes uploaded'}
+ b.className=cls;t.textContent=txt;savedUI();$('#aq').textContent=Q.length?Q.length+' change'+(Q.length>1?'s':'')+' waiting to upload':'All changes uploaded'}
 function openAuth(){if(!sb){toast('Sync isn’t set up in config.js yet.');return}
  const inn=!!uid;$('#aform').hidden=inn;$('#aout').hidden=!inn;$('#atitle').textContent=inn?'Synced':'Sync your ideas';$('#awho').textContent=inn?'Signed in as '+S.email:'';$('#amsg').textContent='';$('#amsg').className='';$('#auth').hidden=false;syncUI()}
 function amsg(m,err){$('#amsg').textContent=m;$('#amsg').className=err?'err':''}
@@ -328,8 +341,12 @@ const isVideoUrl=u=>/(youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|loom\.com|in
 const named=u=>{const h=domain(u);const f=SOURCES.find(([r])=>r.test(h));return f?f[1]:''};
 const safeHref=u=>/^https?:\/\//i.test(u||'')?u:'';
 const ext=n=>((n||'').split('.').pop()||'file').toUpperCase().slice(0,6);
-function src(i){const a=i.asset;if(!a)return typeof i.img==='string'&&i.img.startsWith('data:image/')?i.img:'';if(a.pending)return local.get(i.id)||'';const u=urls.get(a.path);return u&&/^https:\/\//.test(u.url)?u.url:''}
-function titleOf(i){if(i.title)return i.title;if(i.type==='note'&&i.text)return i.text.trim().split('\n')[0].slice(0,90);return domain(i.url)||(i.asset&&i.asset.name)||TYPES[i.type]||'Idea'}
+const filesOf=i=>!i?[]:Array.isArray(i.files)?i.files:(i.asset?[{...i.asset,k:'a'}]:[]);
+const kindOf=ct=>/^image\//.test(ct||'')?'image':/^video\//.test(ct||'')?'video':/^audio\//.test(ct||'')?'audio':'file';
+function typeFor(files,url){const ks=files.map(f=>kindOf(f.ct));for(const k of ['video','image','audio'])if(ks.includes(k))return k;if(ks.length)return 'file';return url?(isVideoUrl(url)?'video':'link'):'note'}
+function fsrc(i,f){if(f.pending)return local.get(i.id+':'+f.k)||local.get(i.id)||'';const u=urls.get(f.path);return u&&/^https:\/\//.test(u.url)?u.url:''}
+const mainFile=fs=>fs.find(f=>kindOf(f.ct)==='video')||fs.find(f=>kindOf(f.ct)==='image')||fs[0];
+function titleOf(i){if(i.title)return i.title;if(i.type==='note'&&i.text)return i.text.trim().split('\n')[0].slice(0,90);const f=filesOf(i)[0];return (i.type==='video'||i.type==='link'?named(i.url):named(i.url).replace(/ video$/,' post'))||domain(i.url)||(f&&f.name)||TYPES[i.type]||'Idea'}
 function bodyOf(i){if(i.title)return i.text||'';if(i.type==='note')return (i.text||'').trim().split('\n').slice(1).join('\n').trim();return i.text||''}
 const sortedCats=()=>[...S.cats.values()].sort((a,b)=>(a.order||0)-(b.order||0)||String(a.name).localeCompare(b.name));
 const catsOf=i=>(i.cats||[]).map(c=>S.cats.get(c)).filter(Boolean);
@@ -345,7 +362,7 @@ function filtered(){const q=S.q.trim().toLowerCase();
   if(S.fcat==='inbox'&&cs.length)return false;
   if(S.fcat!=='all'&&S.fcat!=='inbox'&&!cs.includes(S.fcat))return false;
   if(S.ftype!=='all'&&i.type!==S.ftype)return false;
-  if(q&&![i.title,i.text,i.url,i.asset&&i.asset.name,...catsOf(i).map(c=>c.name)].join(' ').toLowerCase().includes(q))return false;
+  if(q&&![i.title,i.text,i.url,...filesOf(i).map(f=>f.name),...catsOf(i).map(c=>c.name)].join(' ').toLowerCase().includes(q))return false;
   return true}).sort((a,b)=>(b.created||0)-(a.created||0))}
 let tt;function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3200)}
 function status(m){$('#status').textContent=m}
@@ -353,20 +370,27 @@ let raf=0;function schedule(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0
 
 /* ---------- adding ideas (composer + shares) ---------- */
 function firstUrl(t){const m=(t||'').match(/https?:\/\/[^\s<>"']+/i);return m?m[0]:''}
-async function addIdea({raw='',title='',file=null,cats=[],links=[]}){
+async function stash(id,list){const out=[];
+ for(const file of list){if(!file||!file.size)continue;if(file.size>50*1024*1024){toast((file.name||'A file')+' is over 50 MB and was skipped.');continue}
+  const k=Math.random().toString(36).slice(2,8),ct=file.type||'';
+  await idbPut('blobs',id+':'+k,file);local.set(id+':'+k,URL.createObjectURL(file));
+  out.push({k,pending:true,name:file.name||(kindOf(ct)+'.'+((ct.split('/')[1]||'bin').split(';')[0])),ct,size:file.size})}
+ return out}
+async function addIdea({raw='',title='',files=[],cats=[],links=[]}){
  const id=newId(),now=Date.now();const idea={type:'note',title,text:raw,cats,links,created:now,updated:now};
- if(file){const t=file.type.startsWith('image/')?'image':file.type.startsWith('video/')?'video':'file';idea.type=t;
-  if(file.size>50*1024*1024)throw new Error('Files over 50 MB can’t be saved.');
-  await idbPut('blobs',id,file);local.set(id,URL.createObjectURL(file));
-  idea.asset={pending:true,name:file.name||(t+'.'+((file.type.split('/')[1]||'bin').split(';')[0])),ct:file.type||'',size:file.size};
-  const u=firstUrl(raw);if(u&&!idea.url){idea.url=u;idea.text=raw.replace(u,'').trim()}}
- else{const u=firstUrl(raw);if(u){idea.type=isVideoUrl(u)?'video':'link';idea.url=u;idea.text=raw.replace(u,'').replace(/\n{3,}/g,'\n\n').trim();if(!idea.title&&!idea.text)idea.title=named(u)}}
+ const u=firstUrl(raw);if(u){idea.url=u;idea.text=raw.replace(u,'').replace(/\n{3,}/g,'\n\n').trim()}
+ const meta=await stash(id,files);if(meta.length)idea.files=meta;
+ if(!meta.length&&files.length&&!raw&&!title)throw new Error('Nothing was saved.');
+ idea.type=typeFor(meta,idea.url);
  write('idea',id,idea);return id}
+async function attachTo(id,list){const cur=S.ideas.get(id);if(!cur)return;const meta=await stash(id,list);if(!meta.length)return;
+ const now=S.ideas.get(id)||cur,files=[...filesOf(now),...meta],n={...now,files,updated:Date.now()};delete n.asset;n.type=typeFor(files,n.url);write('idea',id,n);
+ toast(meta.length>1?'Attached '+meta.length+' files':'Attached')}
 async function fromShare(s){const parts=[...new Set([s.title,s.text,s.url].map(x=>String(x||'').trim()).filter(Boolean))];
- let raw=parts.join('\n');const u=firstUrl(raw);if(u)raw=raw.split(u).join(' ').trim()+'\n'+u;
- const files=(s.files||[]).filter(f=>f&&f.size);let last=null;
- if(files.length){for(const f of files)last=await addIdea({raw:files.length===1?raw:'',file:f});return last}
- return raw.trim()?addIdea({raw:raw.trim()}):null}
+ let raw=parts.join('\n');const u=firstUrl(raw);if(u)raw=(raw.split(u).join(' ').trim()+'\n'+u).trim();
+ const files=(s.files||[]).filter(f=>f&&f.size);
+ if(!files.length&&!raw)return null;
+ return addIdea({raw,files})}
 async function takeShares(){let all=[];try{all=await idbAll('shares')}catch(e){}
  if(location.search)history.replaceState(null,'',location.pathname+location.hash);
  if(!all.length)return;let last=null,n=0;
@@ -383,15 +407,20 @@ function renderChips(){const all=[...S.ideas.values()];
   cats.map(c=>`<button class="chip ${S.fcat===c.id?'on':''}" data-f="${esc(c.id)}"><i style="background:${okColor(c.color)}"></i>${esc(c.name)} <b>${n(c.id)}</b></button>`).join('')+
   `<button class="chip ghost" data-f="__edit">${cats.length?'Edit categories':'+ Categories'}</button>`}
 function renderView(){if(S.view==='grid')renderGrid();else if(S.view==='board')renderBoard();else renderWeb()}
-function media(i,big){const s=src(i);
- if(i.type==='image'&&s)return `<img src="${esc(s)}" alt="" loading="lazy">`;
- if(i.type==='video'&&i.asset&&s)return big?`<video src="${esc(s)}" controls playsinline preload="metadata"></video>`:`<div class="mw"><video src="${esc(s)}#t=0.5" muted playsinline preload="metadata"></video><span class="play">▶</span></div>`;
- if(i.asset&&!s)return `<div class="lk" style="--c:${colorOf(i)}"><span>${esc(TYPES[i.type])}</span><small>${esc(i.asset.pending?'Waiting to upload':'Loading…')}</small></div>`;
+function one(i,f,big){const s=fsrc(i,f),k=kindOf(f.ct);
+ if(!s)return `<div class="lk" style="--c:${colorOf(i)}"><span>${esc(TYPES[k]||'File')}</span><small>${esc(f.pending?'Waiting to upload':'Loading…')}</small></div>`;
+ if(k==='image')return `<img src="${esc(s)}" alt="" loading="lazy">`;
+ if(k==='video')return big?`<video src="${esc(s)}" controls playsinline preload="metadata"></video>`:`<div class="mw"><video src="${esc(s)}#t=0.5" muted playsinline preload="metadata"></video><span class="play">▶</span></div>`;
+ if(k==='audio')return big?`<div class="aud"><span>♪ ${esc(f.name||'Audio')}</span><audio src="${esc(s)}" controls preload="none"></audio></div>`:`<div class="lk" style="--c:${colorOf(i)}"><span>♪ Audio</span><small>${esc(f.name||'')}</small></div>`;
+ return big?`<a class="open" href="${esc(s)}" target="_blank" rel="noopener">Open ${esc(f.name||'file')} ↗</a>`:`<div class="lk" style="--c:${colorOf(i)}"><span>${esc(ext(f.name))}</span><small>${esc(f.name||'')}</small></div>`}
+function media(i,big){const fs=filesOf(i);
+ if(fs.length){const m=mainFile(fs);if(!big)return `<div class="mw">${one(i,m,false)}${fs.length>1?`<span class="badge">${fs.length} files</span>`:''}</div>`;
+  return `<div class="gal">${[m,...fs.filter(f=>f!==m)].map(f=>one(i,f,true)).join('')}</div>`}
+ const s=typeof i.img==='string'&&i.img.startsWith('data:image/')?i.img:'';if(s)return `<img src="${esc(s)}" alt="">`;
  if(i.type==='video'||i.type==='link')return `<div class="lk" style="--c:${colorOf(i)}"><span>${i.type==='video'?'▶ ':''}${esc(named(i.url)||domain(i.url)||'Link')}</span><small>${esc(pathOf(i.url))}</small></div>`;
- if(i.type==='file')return `<div class="lk" style="--c:${colorOf(i)}"><span>${esc(ext(i.asset&&i.asset.name))}</span><small>${esc(i.asset&&i.asset.name||'')}</small></div>`;
  return ''}
-function cardInner(i,deg){const b=bodyOf(i),cs=catsOf(i);const showTitle=i.type==='note'||i.title;
- return media(i)+`<div class="cb">${showTitle?`<h3>${esc(titleOf(i))}</h3>`:''}${b?`<p>${esc(b)}</p>`:''}<div class="meta">${cs.map(c=>`<span><i class="dot" style="background:${okColor(c.color)}"></i>${esc(c.name)}</span>`).join('')}${deg?`<span>⟷ ${deg}</span>`:''}${!cs.length&&!deg?`<span>${TYPES[i.type]||''}</span>`:''}</div></div>`}
+function cardInner(i,deg){const b=bodyOf(i),cs=catsOf(i),fl=filesOf(i).length>0;const showTitle=i.type==='note'||i.title||(fl&&i.url);
+ return media(i)+`<div class="cb">${showTitle?`<h3>${esc(titleOf(i))}</h3>`:''}${b?`<p>${esc(b)}</p>`:''}<div class="meta">${cs.map(c=>`<span><i class="dot" style="background:${okColor(c.color)}"></i>${esc(c.name)}</span>`).join('')}${deg?`<span>⟷ ${deg}</span>`:''}${fl&&i.url?`<span>↗ ${esc(named(i.url).split(' ')[0]||domain(i.url))}</span>`:''}${!cs.length&&!deg&&!(fl&&i.url)?`<span>${TYPES[i.type]||''}</span>`:''}</div></div>`}
 function degrees(){const d=new Map();for(const e of edges()){d.set(e.a,(d.get(e.a)||0)+1);d.set(e.b,(d.get(e.b)||0)+1)}return d}
 function renderGrid(){const list=filtered(),d=degrees();
  if(!list.length){$('#grid').innerHTML=emptyHTML();return}
@@ -459,46 +488,50 @@ let mediaKey='';
 function openPanel(id){if(!S.ideas.has(id))return;S.open=id;const i=S.ideas.get(id);$('#panel').hidden=false;mediaKey='';
  $('#ptitle').value=i.title||'';$('#ptext').value=i.text||'';$('#purl').value=i.url||'';$('#psearch').value='';$('#plabel').value='';$('#pres').innerHTML='';
  refreshPanel();markSel();highlightWeb()}
-function closePanel(){S.open=null;$('#panel').hidden=true;$('#pmedia').innerHTML='';mediaKey='';markSel();highlightWeb()}
+function closePanel(){commitEdits();S.open=null;$('#panel').hidden=true;$('#pmedia').innerHTML='';mediaKey='';markSel();highlightWeb()}
+function savedUI(){const el=$('#psaved');if(!el||!S.open)return;const id=S.open;
+ el.textContent=edits.size?'Saving…':Q.some(q=>q.t==='ideas'&&q.id===id)?(sb&&uid&&navigator.onLine?'Uploading…':'Saved on this device'):'Saved ✓'}
 function markSel(){document.querySelectorAll('.card').forEach(c=>c.classList.toggle('sel',c.dataset.id===S.open))}
 function refreshPanel(){const i=S.ideas.get(S.open);if(!i){closePanel();return}
  $('#ptype').textContent=TYPES[i.type]||'Idea';
- const s=src(i),mk=[i.type,i.url,s].join('|');
- if(mk!==mediaKey){mediaKey=mk;let h=media(i,true);const href=safeHref(i.url);if(href)h+=`<a class="open" href="${esc(href)}" target="_blank" rel="noopener">Open ${esc(domain(href))} ↗</a>`;if(i.type==='file'&&s)h+=`<a class="open" href="${esc(s)}" target="_blank" rel="noopener">Open file ↗</a>`;$('#pmedia').innerHTML=h}
- $('#purl').hidden=!(i.type==='link'||(i.type==='video'&&!i.asset));
+ const fs=filesOf(i),mk=[i.type,i.url,...fs.map(f=>f.k+(fsrc(i,f)?'+':'-'))].join('|');
+ if(mk!==mediaKey){mediaKey=mk;let h=media(i,true);const href=safeHref(i.url);if(href)h+=`<a class="open" href="${esc(href)}" target="_blank" rel="noopener">Open ${esc(named(href).split(' ')[0]||domain(href))} ↗</a>`;$('#pmedia').innerHTML=h}
+ $('#pattach').textContent=fs.length?'+ Attach more files':i.url&&isVideoUrl(i.url)?'+ Attach the saved video, images or audio':'+ Attach video, images or audio';
+ $('#purl').hidden=!(i.url||i.type==='link');savedUI();
  for(const [el,v] of [['#ptitle',i.title],['#ptext',i.text],['#purl',i.url]]){const e=$(el);if(document.activeElement!==e&&e.value!==(v||''))e.value=v||''}
  if(!$('#pnew'))$('#pcats').innerHTML=sortedCats().map(c=>`<button class="chip ${(i.cats||[]).includes(c.id)?'on':''}" data-c="${esc(c.id)}"><i style="background:${okColor(c.color)}"></i>${esc(c.name)}</button>`).join('')+`<button class="chip ghost" data-c="__new">+ New</button>`;
  const cs=conns(i.id);
  $('#pconns').innerHTML=cs.length?cs.map(c=>{const o=S.ideas.get(c.other);return `<div class="conn"><button class="t" data-go="${esc(c.other)}"><i class="dot" style="background:${colorOf(o)}"></i>${esc(titleOf(o))}</button>${c.label?`<em>${esc(c.label)}</em>`:''}<button class="rm" data-rm="${esc(c.other)}" aria-label="Remove connection">×</button></div>`}).join(''):'<p class="kind" style="margin:0">No connections yet.</p>';
  $('#pdate').textContent='Added '+new Date(i.created||Date.now()).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})}
-const timers=new Map();
-function patchSoon(field,val){const id=S.open;clearTimeout(timers.get(field));timers.set(field,setTimeout(()=>{const i=S.ideas.get(id);if(!i||i[field]===val)return;
- const n={...i,[field]:val,updated:Date.now()};if(field==='url'&&val&&!i.asset)n.type=isVideoUrl(val)?'video':'link';write('idea',id,n)},600))}
+const edits=new Map();
+function commitEdit(field){const e=edits.get(field);if(!e)return;clearTimeout(e.t);edits.delete(field);const i=S.ideas.get(e.id);if(!i||i[field]===e.val){savedUI();return}
+ const n={...i,[field]:e.val,updated:Date.now()};if(field==='url')n.type=typeFor(filesOf(n),e.val);write('idea',e.id,n);savedUI()}
+function commitEdits(){[...edits.keys()].forEach(commitEdit)}
+function patchSoon(field,val){const id=S.open,old=edits.get(field);if(old)clearTimeout(old.t);edits.set(field,{id,val,t:setTimeout(()=>commitEdit(field),600)});savedUI()}
 function searchList(q,exclude){q=q.trim().toLowerCase();if(!q)return [];return [...S.ideas.values()].filter(i=>!exclude.has(i.id)&&[titleOf(i),i.text,i.url].join(' ').toLowerCase().includes(q)).slice(0,6)}
 const resHTML=l=>l.map(i=>`<button data-pick="${esc(i.id)}"><i class="dot" style="background:${colorOf(i)}"></i>${esc(titleOf(i))}<span class="kind" style="margin-left:auto">${TYPES[i.type]||''}</span></button>`).join('');
 
 /* ---------- composer ---------- */
-const C={file:null,cats:new Set(),links:[]};
-function openComposer(pre={}){C.file=null;C.links=[];C.cats=new Set(S.fcat!=='all'&&S.fcat!=='inbox'?[S.fcat]:[]);
+const C={files:[],cats:new Set(),links:[]};
+function openComposer(pre={}){C.links=[];C.cats=new Set(S.fcat!=='all'&&S.fcat!=='inbox'?[S.fcat]:[]);
  if(S.open&&S.ideas.has(S.open))C.links.push({to:S.open,label:''});
  $('#ctext').value=pre.text||'';$('#ctitle').value='';$('#csearch').value='';$('#clabel').value='';$('#cres').innerHTML='';
- setFile(pre.file||null);renderComp();$('#sheet').hidden=false;if(matchMedia('(pointer:fine)').matches)setTimeout(()=>$('#ctext').focus(),30)}
+ setFiles(pre.files||[]);renderComp();$('#sheet').hidden=false;if(matchMedia('(pointer:fine)').matches)setTimeout(()=>$('#ctext').focus(),30)}
 function closeModal(id){$('#'+id).hidden=true}
-let prevURL='';
-function setFile(f){if(prevURL){URL.revokeObjectURL(prevURL);prevURL=''}C.file=f||null;
- if(!f){$('#cprev').innerHTML='';$('#cfname').textContent='Add an image, video or file';$('#cpick').textContent='Choose';updKind();return}
- prevURL=URL.createObjectURL(f);
- $('#cprev').innerHTML=f.type.startsWith('image/')?`<img src="${prevURL}" alt="">`:f.type.startsWith('video/')?`<video src="${prevURL}" muted playsinline></video>`:'';
- $('#cfname').textContent=f.name||'Pasted file';$('#cpick').textContent='Remove';updKind()}
-function updKind(){const u=firstUrl($('#ctext').value);let k='Note';
- if(C.file)k=C.file.type.startsWith('image/')?'Image':C.file.type.startsWith('video/')?'Video':'File';else if(u)k=isVideoUrl(u)?'Video link · '+domain(u):'Link · '+domain(u);$('#ckind').textContent='Saving as: '+k}
+let prevURLs=[];
+function setFiles(list){prevURLs.forEach(u=>URL.revokeObjectURL(u));prevURLs=[];C.files=[...list].filter(f=>f&&f.size);
+ if(!C.files.length){$('#cprev').innerHTML='';$('#cfname').textContent='Add videos, images, audio or files';$('#cpick').textContent='Choose';updKind();return}
+ $('#cprev').innerHTML='<span class="cprev">'+C.files.slice(0,3).map(f=>{const k=kindOf(f.type);if(k!=='image'&&k!=='video')return '';const u=URL.createObjectURL(f);prevURLs.push(u);return k==='image'?`<img src="${u}" alt="">`:`<video src="${u}" muted playsinline></video>`}).join('')+'</span>';
+ $('#cfname').textContent=C.files.length>1?C.files.length+' files':(C.files[0].name||'Pasted file');$('#cpick').textContent='Remove';updKind()}
+function updKind(){const u=firstUrl($('#ctext').value),meta=C.files.map(f=>({ct:f.type}));const t=typeFor(meta,u);
+ $('#ckind').textContent='Saving as: '+(TYPES[t]||'Note')+(C.files.length>1?' ('+C.files.length+' files)':'')+(u&&!C.files.length?' · '+domain(u):u?' + link':'')}
 function renderComp(){
  $('#ccats').innerHTML=sortedCats().map(c=>`<button class="chip ${C.cats.has(c.id)?'on':''}" data-c="${esc(c.id)}"><i style="background:${okColor(c.color)}"></i>${esc(c.name)}</button>`).join('')+`<button class="chip ghost" data-c="__new">+ New</button>`;
  $('#clinks').innerHTML=C.links.length?C.links.map((l,ix)=>{const o=S.ideas.get(l.to);return o?`<span class="chip"><i style="background:${colorOf(o)}"></i>${esc(titleOf(o).slice(0,30))}${l.label?` <b>· ${esc(l.label)}</b>`:''}<button data-unl="${ix}" style="border:0;background:none;padding:0 0 0 4px;font-size:16px" aria-label="Remove">×</button></span>`:''}).join(''):'<span class="kind">Optional</span>';updKind()}
 async function saveComposer(){const raw=$('#ctext').value.trim(),title=$('#ctitle').value.trim();
- if(!raw&&!C.file&&!title){toast('Add some text, a link or a file first.');return}
+ if(!raw&&!C.files.length&&!title){toast('Add some text, a link or a file first.');return}
  const btn=$('#csave');btn.disabled=true;btn.textContent='Saving…';
- try{await addIdea({raw,title,file:C.file,cats:[...C.cats],links:C.links.filter(l=>S.ideas.has(l.to)).map(l=>({to:l.to,label:l.label}))});closeModal('sheet');setFile(null);toast('Saved')}
+ try{await addIdea({raw,title,files:C.files,cats:[...C.cats],links:C.links.filter(l=>S.ideas.has(l.to)).map(l=>({to:l.to,label:l.label}))});closeModal('sheet');setFiles([]);toast('Saved')}
  catch(e){toast(e&&e.message||'Couldn’t save that. Try again.')}
  finally{btn.disabled=false;btn.textContent='Save idea'}}
 function newCat(name){name=(name||'').trim();if(!name)return null;const ex=[...S.cats.values()].find(c=>String(c.name).toLowerCase()===name.toLowerCase());if(ex)return ex.id;
@@ -526,9 +559,12 @@ function setView(v){if(!['grid','board','web'].includes(v))v='grid';S.view=v;doc
 addEventListener('hashchange',()=>setView(location.hash.slice(1)));
 
 $('#ctext').addEventListener('input',updKind);
-$('#cpick').onclick=()=>{if(C.file)setFile(null);else $('#cfile').click()};
-$('#cfile').onchange=e=>{if(e.target.files[0])setFile(e.target.files[0]);e.target.value=''};
-$('#ctext').addEventListener('paste',e=>{const f=e.clipboardData&&e.clipboardData.files[0];if(f){e.preventDefault();setFile(f)}});
+$('#cpick').onclick=()=>{if(C.files.length)setFiles([]);else $('#cfile').click()};
+$('#cfile').onchange=e=>{if(e.target.files.length)setFiles(e.target.files);e.target.value=''};
+$('#ctext').addEventListener('paste',e=>{const fs=e.clipboardData&&e.clipboardData.files;if(fs&&fs.length){e.preventDefault();setFiles([...C.files,...fs])}});
+$('#pattach').onclick=()=>$('#pfile').click();
+$('#pfile').onchange=async e=>{const fs=[...e.target.files];e.target.value='';if(fs.length&&S.open){try{await attachTo(S.open,fs)}catch(err){toast('Couldn’t attach that.')}}};
+$('#pdone').onclick=()=>{commitEdits();closePanel();toast(sb&&uid?'Saved':'Saved on this device')};
 $('#ctext').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();saveComposer()}});
 $('#csave').onclick=saveComposer;
 $('#ccats').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;
@@ -550,7 +586,8 @@ $('#psearch').oninput=e=>{const ex=new Set([S.open,...conns(S.open).map(c=>c.oth
 $('#pres').addEventListener('click',e=>{const b=e.target.closest('[data-pick]');if(!b)return;connect(S.open,b.dataset.pick,$('#plabel').value.trim().slice(0,40));$('#psearch').value='';$('#plabel').value='';$('#pres').innerHTML='';toast('Connected')});
 $('#pdel').onclick=()=>{const b=$('#pdel');if(b.dataset.arm){const id=S.open,i=S.ideas.get(id);
   for(const o of [...S.ideas.values()])if(o.id!==id&&(o.links||[]).some(l=>l&&l.to===id))write('idea',o.id,{...o,links:o.links.filter(l=>l&&l.to!==id)});
-  write('idea',id,null);if(i&&i.asset){if(i.asset.path&&sb&&uid)sb.storage.from('media').remove([i.asset.path]).catch(()=>{});idbDel('blobs',id).catch(()=>{})}
+  edits.clear();write('idea',id,null);const fs=filesOf(i),paths=fs.map(f=>f.path).filter(Boolean);
+  if(paths.length&&sb&&uid)sb.storage.from('media').remove(paths).catch(()=>{});fs.forEach(f=>idbDel('blobs',id+':'+f.k).catch(()=>{}));idbDel('blobs',id).catch(()=>{});
   closePanel();toast('Deleted');delete b.dataset.arm;b.textContent='Delete'}
  else{b.dataset.arm=1;b.textContent='Tap again to delete';setTimeout(()=>{delete b.dataset.arm;b.textContent='Delete'},3000)}};
 
@@ -585,13 +622,16 @@ $('#hubs').onchange=e=>{S.hubs=e.target.checked;renderWeb()};
 $('#wfit').onclick=()=>{wT=null;wpos.clear();renderWeb()};
 
 const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT')};
-document.addEventListener('paste',e=>{if(typing()||!$('#sheet').hidden)return;const f=e.clipboardData&&e.clipboardData.files[0];const t=e.clipboardData&&e.clipboardData.getData('text');if(f||t){e.preventDefault();openComposer({file:f,text:f?'':t})}});
+document.addEventListener('paste',e=>{if(typing()||!$('#sheet').hidden)return;const fs=e.clipboardData?[...e.clipboardData.files]:[];const t=e.clipboardData&&e.clipboardData.getData('text');if(fs.length||t){e.preventDefault();openComposer({files:fs,text:fs.length?'':t})}});
 let dc=0;
 document.addEventListener('dragenter',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files')){dc++;document.body.classList.add('dragover')}});
 document.addEventListener('dragleave',()=>{dc=Math.max(0,dc-1);if(!dc)document.body.classList.remove('dragover')});
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>{e.preventDefault();dc=0;document.body.classList.remove('dragover');const f=e.dataTransfer.files[0];const t=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text');
- if(!$('#sheet').hidden){if(f)setFile(f);else if(t){$('#ctext').value=t;updKind()}return}if(f||t)openComposer({file:f,text:f?'':t})});
+ const all=[...e.dataTransfer.files];
+ if(!$('#sheet').hidden){if(all.length)setFiles([...C.files,...all]);else if(t){$('#ctext').value=t;updKind()}return}
+ if(S.open&&all.length&&!$('#panel').hidden){attachTo(S.open,all);return}
+ if(all.length||t)openComposer({files:all,text:all.length?'':t})});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){for(const m of ['sheet','catsheet','auth'])if(!$('#'+m).hidden){closeModal(m);return}if(S.open)closePanel();return}
  if(typing()||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==='n'){e.preventDefault();openComposer()}if(e.key==='/'){e.preventDefault();$('#q').focus()}});
 
@@ -601,7 +641,7 @@ let rw;addEventListener('resize',()=>{clearTimeout(rw);rw=setTimeout(()=>{if(S.v
 /* ---------- start ---------- */
 (async()=>{
  loadCache();
- for(const i of S.ideas.values())if(i.asset&&i.asset.pending){try{const b=await idbGet('blobs',i.id);if(b)local.set(i.id,URL.createObjectURL(b))}catch(e){}}
+ for(const i of S.ideas.values())for(const f of filesOf(i))if(f.pending){try{const b=(await idbGet('blobs',i.id+':'+f.k))||(await idbGet('blobs',i.id));if(b)local.set(i.id+':'+f.k,URL.createObjectURL(b))}catch(e){}}
  setView(location.hash.slice(1)||'grid');renderAll();
  if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn(e));
  await takeShares();

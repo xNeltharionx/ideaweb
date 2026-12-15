@@ -1,5 +1,5 @@
 // Idea Web service worker: offline app shell + receiving shares from other apps.
-const VERSION = 'iw-v1';
+const VERSION = 'iw-v2';
 const SHELL = ['./', './index.html', './config.js', './manifest.webmanifest', './vendor/supabase.js', './vendor/d3.min.js', './icons/icon-192.png', './icons/favicon.png'];
 
 self.addEventListener('install', e => {
@@ -37,7 +37,16 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  // Stale-while-revalidate for the app's own files.
+  // The page itself: network first so updates arrive at once; cache when offline.
+  if (e.request.mode === 'navigate') {
+    e.respondWith((async () => {
+      const cache = await caches.open(VERSION);
+      try { const r = await fetch(e.request); if (r.ok) cache.put('./index.html', r.clone()); return r; }
+      catch (err) { return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error(); }
+    })());
+    return;
+  }
+  // Stale-while-revalidate for the app's other files.
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);
     const hit = await cache.match(e.request, { ignoreSearch: true });
