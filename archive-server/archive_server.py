@@ -61,10 +61,27 @@ _jobs: dict[str, dict] = {}
 _lock = threading.Lock()
 
 
+def _cookie_opts() -> dict:
+    """Borrow the logged-in browser session for sites like Reddit that require an account.
+
+    Uses Firefox by default (set ARCHIVE_COOKIES_BROWSER to change it, or to "" to turn it off).
+    Only enabled when a Firefox profile exists, so other sites still work without Firefox.
+    """
+    browser = os.environ.get("ARCHIVE_COOKIES_BROWSER", "firefox").strip()
+    if not browser:
+        return {}
+    if browser == "firefox":
+        profiles = Path(os.environ.get("APPDATA", "")) / "Mozilla" / "Firefox" / "Profiles"
+        if not profiles.is_dir():
+            return {}
+    return {"cookiesfrombrowser": (browser,)}
+
+
 def process_media(url: str) -> Path:
     """Download the video or audio at url into DOWNLOAD_DIR and return the file path."""
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     opts = {
+        **_cookie_opts(),
         "outtmpl": str(DOWNLOAD_DIR / "%(extractor)s-%(id)s.%(ext)s"),
         "format": "bv*+ba/b",          # best video + audio, else best single file
         "merge_output_format": "mp4",
