@@ -149,6 +149,7 @@ button{cursor:pointer}
   </div>
   <button id="sync" title="Sync"><i></i><span>Local</span></button>
   <button id="archbtn" class="btn" type="button" title="Archive server">Archive</button>
+  <button id="archall" class="btn" type="button" title="Send every saved link that has no local copy to the archive server">Push all</button>
   <input id="q" class="in" type="search" placeholder="Search ideas, links, tags…" aria-label="Search">
   <button id="surprise" class="btn" title="Open a random idea">Surprise me</button>
   <button id="addBtn" class="btn primary">+ Add idea</button>
@@ -349,6 +350,12 @@ $('#asignup').onclick=async()=>{const email=$('#aemail').value.trim(),password=$
  amsg(data.session?'':'Check your email and tap the confirmation link, then sign in here.')};
 $('#asignout').onclick=async()=>{if(Q.length&&!S.confirmOut){S.confirmOut=true;amsg('Some changes haven’t uploaded yet. Tap Sign out again to sign out anyway.',true);return}S.confirmOut=false;await sb.auth.signOut();$('#auth').hidden=true};
 $('#sync').onclick=openAuth;
+$('#archall').onclick=async()=>{
+ if(!archiveBase()||!archiveToken()){toast('Set up the Archive server (top bar) to keep a local copy.');return}
+ const todo=[...S.ideas.entries()].filter(([,i])=>i.url&&!(i.archive&&['done','queued','running'].includes(i.archive.status)));
+ if(!todo.length){toast('Every saved link already has a local copy or is in the queue.');return}
+ for(const [id] of todo) await queueArchive(id);
+ toast('Sent '+todo.length+' link'+(todo.length===1?'':'s')+' to the archive.')};
 $('#archbtn').onclick=()=>{const c=archiveCfg();$('#archurl').value=c.endpoint||'';$('#archtok').value=c.token||'';$('#archmsg').textContent='';$('#archset').hidden=false};
 $('#archform').onsubmit=async e=>{e.preventDefault();const u=$('#archurl').value.trim().replace(/\/+$/,''),t=$('#archtok').value.trim();
  if(!/^https:\/\//.test(u)){$('#archmsg').textContent='The address must start with https://';return}
