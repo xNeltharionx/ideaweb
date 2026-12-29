@@ -462,16 +462,20 @@ function resumeArchives(){for(const i of S.ideas.values())if(i.archive&&i.archiv
 /* ---------- archive status in the idea panel ---------- */
 const ARCH_LABEL={queued:'Queued for archiving…',running:'Archiving…',done:'Saved on your computer',failed:'Archive failed',lost:'Archive job was lost (server restarted)'};
 function renderArchive(i){const el=$('#parchive');if(!el)return;const a=i.archive;
- const key=JSON.stringify(a||null);if(el.dataset.key===key)return;el.dataset.key=key;
- if(!a||!a.status){el.hidden=true;el.innerHTML='';return}
+ const key=JSON.stringify([a||null,!!i.url]);if(el.dataset.key===key)return;el.dataset.key=key;
+ if(!i.url&&!(a&&a.status)){el.hidden=true;el.innerHTML='';return}
  el.hidden=false;
- let h=`<div class="arch-status"><b>${esc(ARCH_LABEL[a.status]||a.status)}</b>`;
- if(a.status==='failed'&&a.error)h+=`<span class="arch-note">${esc(a.error)}</span>`;
- if(a.status==='done'&&a.file)h+=`<span class="arch-note">${esc(a.file)}</span>`;
- h+='</div>';
- if(a.status==='done'&&a.file)h+=`<button class="btn" type="button" id="parchopen">Open saved file</button><div id="parchview"></div>`;
+ let h='';
+ if(a&&a.status){
+  h+=`<div class="arch-status"><b>${esc(ARCH_LABEL[a.status]||a.status)}</b>`;
+  if(a.status==='failed'&&a.error)h+=`<span class="arch-note">${esc(a.error)}</span>`;
+  if(a.status==='done'&&a.file)h+=`<span class="arch-note">${esc(a.file)}</span>`;
+  h+='</div>'}
+ if(i.url&&!(a&&(a.status==='queued'||a.status==='running')))h+=`<button class="btn" type="button" id="parchnow">Archive now</button>`;
+ if(a&&a.status==='done'&&a.file)h+=`<button class="btn" type="button" id="parchopen">Open saved file</button><div id="parchview"></div>`;
  el.innerHTML=h;
- const b=$('#parchopen');if(b)b.onclick=()=>openArchived(i.id)}
+ const b=$('#parchopen');if(b)b.onclick=()=>openArchived(i.id);
+ const n=$('#parchnow');if(n)n.onclick=()=>queueArchive(i.id)}
 async function openArchived(id){const i=S.ideas.get(id);if(!i||!i.archive||!i.archive.file)return;
  const box=$('#parchview');const token=archiveToken();
  if(!archiveBase()||!token){box.innerHTML='<span class="arch-note">Set up the Archive server (top bar) first.</span>';return}
