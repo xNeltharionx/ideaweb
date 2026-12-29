@@ -16,6 +16,8 @@ Run:
 
 import os
 import re
+import json
+import hashlib
 import sys
 import shutil
 import uuid
@@ -27,7 +29,8 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
+from html import unescape
 
 import yt_dlp
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -179,6 +182,52 @@ def gallery_archive(url: str) -> Path:
             log.warning("could not remove temp folder %s: %s", job_dir, exc)
 
 
+def _meta_content(page: str, prop: str) -> str | None:
+    """Read a <meta property="..." content="..."> value from a page."""
+    for tag in re.findall(r"<meta\b[^>]*>", page, flags=re.I):
+        if re.search(r'(property|name)\s*=\s*["\']%s["\']' % re.escape(prop), tag, re.I):
+            m = re.search(r'content\s*=\s*["\']([^"\']*)["\']', tag, re.I)
+            if m:
+                return unescape(m.group(1))
+    return None
+
+
+def _is_spotify(url: str) -> bool:
+    return urlparse(url).netloc.lower() == "open.spotify.com"
+
+
+def spotify_card(url: str) -> Path:
+    """Save a Spotify link as a reference card: title, artist, link and cover art. No audio."""
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    parsed = urlparse(url)
+    clean = urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
+    req = urllib.request.Request(clean, headers={"User-Agent": _FIREFOX_UA})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        page = resp.read().decode("utf-8", "replace")
+    title = _meta_content(page, "og:title")
+    if not title:
+        raise RuntimeError("Could not read the Spotify page details.")
+    description = _meta_content(page, "og:description") or ""
+    artist = description.split(" · ")[0].strip() if description else ""
+    cover_url = _meta_content(page, "og:image")
+    ident = hashlib.sha1(clean.encode()).hexdigest()[:10]
+    cover_name = None
+    if cover_url:
+        try:
+            img_req = urllib.request.Request(cover_url, headers={"User-Agent": _FIREFOX_UA})
+            with urllib.request.urlopen(img_req, timeout=30) as img:
+                data = img.read()
+            cover_name = f"spotify-{ident}.jpg"
+            (DOWNLOAD_DIR / cover_name).write_bytes(data)
+        except Exception:
+            log.warning("could not save Spotify cover art for %s", clean)
+    card = {"title": title, "artist": artist, "url": clean, "cover": cover_name}
+    path = DOWNLOAD_DIR / f"spotify-{ident}.json"
+    path.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
+    log.info("saved Spotify card for %s", clean)
+    return path.resolve()
+
+
 def _download_with_ytdlp(url: str) -> Path:
     """Download one URL with yt-dlp and return the saved file path."""
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -206,6 +255,8 @@ def _download_with_ytdlp(url: str) -> Path:
 def process_media(url: str) -> Path:
     """Archive a link: yt-dlp first, then fallbacks for Reddit posts and photo posts."""
     url = resolve_share_link(url)
+    if _is_spotify(url):
+        return spotify_card(url)
     try:
         return _download_with_ytdlp(url)
     except Exception as exc:
