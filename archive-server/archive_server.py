@@ -166,9 +166,17 @@ def gallery_archive(url: str) -> Path:
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for f in sorted(files):
                 zf.write(f, arcname=f.relative_to(job_dir).as_posix())
+        with zipfile.ZipFile(zip_path) as check:
+            if len(check.namelist()) != len(files) or check.testzip() is not None:
+                raise RuntimeError(f"zip check failed: {len(check.namelist())} of {len(files)} files saved")
+        log.info("gallery %s: zipped %d files", job_dir.name, len(files))
         return zip_path.resolve()
     finally:
-        shutil.rmtree(job_dir, ignore_errors=True)
+        # Remove the working folder only after the zip is in place; log it if Windows refuses.
+        try:
+            shutil.rmtree(job_dir)
+        except OSError as exc:
+            log.warning("could not remove temp folder %s: %s", job_dir, exc)
 
 
 def _download_with_ytdlp(url: str) -> Path:
