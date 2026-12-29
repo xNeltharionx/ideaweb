@@ -111,6 +111,12 @@ button{cursor:pointer}
 #pdel{height:40px;border-radius:10px;border:1px solid var(--line);background:none;color:#d83a2c;font-weight:600;padding:0 12px}
 #pmedia img,#pmedia video{width:100%;border-radius:14px;display:block;background:var(--soft);max-height:60vh;object-fit:contain}
 #pmedia .lk{border-radius:14px}
+.archive{border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+.archive[hidden]{display:none}
+.arch-status{display:flex;flex-direction:column;gap:2px}
+.arch-note{display:block;font-size:13px;opacity:.7;word-break:break-all}
+.archive video,.archive audio{width:100%;border-radius:10px;margin-top:10px}
+.archive .btn{margin-top:10px}
 .open{display:inline-flex;align-items:center;height:44px;padding:0 16px;border-radius:12px;background:var(--acc);color:#fff;font-weight:600;text-decoration:none;margin-top:8px}
 #ptitle{font-size:20px;font-weight:600;border-color:transparent;background:var(--bg)}
 #ptext{min-height:130px;resize:vertical}
@@ -207,6 +213,7 @@ button{cursor:pointer}
 <aside id="panel" class="panel" hidden aria-label="Idea details">
  <div class="ph"><button class="x" id="pclose" aria-label="Close">×</button><span class="kind" id="ptype"></span><button id="pdel">Delete</button></div>
  <div id="pmedia"></div>
+<div id="parchive" class="archive" hidden></div>
  <button class="btn" id="pattach" type="button">+ Attach video, images or audio</button><input type="file" id="pfile" multiple accept="video/*,image/*,audio/*" hidden>
  <input id="ptitle" class="in" placeholder="Untitled">
  <input id="purl" class="in" placeholder="https://…" aria-label="Link">
@@ -394,8 +401,67 @@ async function fromShare(s){const parts=[...new Set([s.title,s.text,s.url].map(x
 async function takeShares(){let all=[];try{all=await idbAll('shares')}catch(e){}
  if(location.search)history.replaceState(null,'',location.pathname+location.hash);
  if(!all.length)return;let last=null,n=0;
- for(const {key,val} of all){try{const id=await fromShare(val||{});if(id){last=id;n++}}catch(e){toast(e.message||'Couldn’t save that share.')}try{await idbDel('shares',key)}catch(e){}}
+ for(const {key,val} of all){try{const id=await fromShare(val||{});if(id){last=id;n++;queueArchive(id)}}catch(e){toast(e.message||'Couldn’t save that share.')}try{await idbDel('shares',key)}catch(e){}}
  if(last){toast(n>1?'Saved '+n+' shares to your Inbox':'Saved to your Inbox');openPanel(last)}}
+
+/* ---------- local archive (optional; needs archive-server running) ---------- */
+const archiveBase=()=>String((window.IW_CONFIG&&IW_CONFIG.archiveEndpoint)||'').replace(/\/+$/,'');
+const ARCHIVE_KEY='iw.archive.v1';
+function archiveToken(){let t=JSON.parse(localStorage.getItem(ARCHIVE_KEY)||'{}').token;
+ if(!t){t=(prompt('Archive server token (stored only on this device):')||'').trim();if(!t)return null;localStorage.setItem(ARCHIVE_KEY,JSON.stringify({token:t}))}
+ return t}
+async function queueArchive(id){
+ const idea=S.ideas.get(id);if(!idea||!idea.url||!archiveBase())return;
+ const token=archiveToken();if(!token)return;
+ try{const r=await fetch(archiveBase()+'/archive',{method:'POST',headers:{'content-type':'application/json','x-archive-token':token},body:JSON.stringify({url:idea.url})});
+  if(r.status===401){localStorage.removeItem(ARCHIVE_KEY);throw new Error('The archive server rejected the token. Try the share again to re-enter it.')}
+  if(!r.ok)throw new Error('Archive server error '+r.status+'.');
+  const {job_id}=await r.json();const cur=S.ideas.get(id);if(!cur)return;
+  write('idea',id,{...cur,archive:{job:job_id,status:'queued',at:Date.now()},updated:Date.now()});
+  pollArchive(id,job_id,0)}
+ catch(e){toast(e.message||'Couldn’t reach the archive server. The idea was saved without a local copy.')}}
+async function pollArchive(id,job,tries){
+ if(tries>240)return;
+ await new Promise(res=>setTimeout(res,5000));
+ const token=archiveToken();if(!token)return;
+ try{const r=await fetch(archiveBase()+'/archive/'+encodeURIComponent(job),{headers:{'x-archive-token':token}});
+  const cur=S.ideas.get(id);if(!cur)return;
+  if(r.status===404){write('idea',id,{...cur,archive:{...cur.archive,status:'lost'},updated:Date.now()});return}
+  if(!r.ok)throw new Error('poll '+r.status);
+  const j=await r.json();
+  if(j.status==='done'||j.status==='failed'){
+   write('idea',id,{...cur,archive:{job,status:j.status,path:j.path||'',file:j.file||'',error:j.error||'',at:Date.now()},updated:Date.now()});
+   if(j.status==='done')toast('Saved a local copy');
+   return}
+  return pollArchive(id,job,tries+1)}
+ catch(e){return pollArchive(id,job,tries+1)}}
+function resumeArchives(){for(const i of S.ideas.values())if(i.archive&&i.archive.status==='queued'&&i.archive.job)pollArchive(i.id,i.archive.job,0)}
+
+/* ---------- archive status in the idea panel ---------- */
+const ARCH_LABEL={queued:'Queued for archiving…',running:'Archiving…',done:'Saved on your computer',failed:'Archive failed',lost:'Archive job was lost (server restarted)'};
+function renderArchive(i){const el=$('#parchive');if(!el)return;const a=i.archive;
+ const key=JSON.stringify(a||null);if(el.dataset.key===key)return;el.dataset.key=key;
+ if(!a||!a.status){el.hidden=true;el.innerHTML='';return}
+ el.hidden=false;
+ let h=`<div class="arch-status"><b>${esc(ARCH_LABEL[a.status]||a.status)}</b>`;
+ if(a.status==='failed'&&a.error)h+=`<span class="arch-note">${esc(a.error)}</span>`;
+ if(a.status==='done'&&a.file)h+=`<span class="arch-note">${esc(a.file)}</span>`;
+ h+='</div>';
+ if(a.status==='done'&&a.file)h+=`<button class="btn" type="button" id="parchopen">Open saved file</button><div id="parchview"></div>`;
+ el.innerHTML=h;
+ const b=$('#parchopen');if(b)b.onclick=()=>openArchived(i.id)}
+async function openArchived(id){const i=S.ideas.get(id);if(!i||!i.archive||!i.archive.file)return;
+ const box=$('#parchview');const token=archiveToken();
+ if(!archiveBase()||!token){box.innerHTML='<span class="arch-note">Set the archive server address in config.js first.</span>';return}
+ box.innerHTML='<span class="arch-note">Loading from your computer…</span>';
+ try{const r=await fetch(archiveBase()+'/downloads/'+encodeURIComponent(i.archive.file),{headers:{'x-archive-token':token}});
+  if(r.status===401){localStorage.removeItem(ARCHIVE_KEY);throw new Error('The archive server rejected the token. Open the file again to re-enter it.')}
+  if(!r.ok)throw new Error(r.status===404?'That file is no longer on your computer.':'Your computer returned an error ('+r.status+').');
+  const blob=await r.blob();const url=URL.createObjectURL(blob);
+  const audio=/^audio\//.test(blob.type)||/\.(m4a|mp3|ogg|wav|opus)$/i.test(i.archive.file);
+  box.innerHTML=(audio?`<audio controls src="${url}"></audio>`:`<video controls playsinline src="${url}"></video>`)+
+   `<a class="open" href="${url}" download="${esc(i.archive.file)}">Download ↓</a>`}
+ catch(e){box.innerHTML=`<span class="arch-note">${e instanceof TypeError?'Can’t reach your computer. Make sure the archive server is running.':esc(e.message)}</span>`}}
 
 /* ---------- rendering ---------- */
 function renderAll(){renderChips();renderView();if(S.open)refreshPanel();syncUI()}
@@ -497,7 +563,7 @@ function refreshPanel(){const i=S.ideas.get(S.open);if(!i){closePanel();return}
  const fs=filesOf(i),mk=[i.type,i.url,...fs.map(f=>f.k+(fsrc(i,f)?'+':'-'))].join('|');
  if(mk!==mediaKey){mediaKey=mk;let h=media(i,true);const href=safeHref(i.url);if(href)h+=`<a class="open" href="${esc(href)}" target="_blank" rel="noopener">Open ${esc(named(href).split(' ')[0]||domain(href))} ↗</a>`;$('#pmedia').innerHTML=h}
  $('#pattach').textContent=fs.length?'+ Attach more files':i.url&&isVideoUrl(i.url)?'+ Attach the saved video, images or audio':'+ Attach video, images or audio';
- $('#purl').hidden=!(i.url||i.type==='link');savedUI();
+ $('#purl').hidden=!(i.url||i.type==='link');savedUI();renderArchive(i);
  for(const [el,v] of [['#ptitle',i.title],['#ptext',i.text],['#purl',i.url]]){const e=$(el);if(document.activeElement!==e&&e.value!==(v||''))e.value=v||''}
  if(!$('#pnew'))$('#pcats').innerHTML=sortedCats().map(c=>`<button class="chip ${(i.cats||[]).includes(c.id)?'on':''}" data-c="${esc(c.id)}"><i style="background:${okColor(c.color)}"></i>${esc(c.name)}</button>`).join('')+`<button class="chip ghost" data-c="__new">+ New</button>`;
  const cs=conns(i.id);
@@ -645,6 +711,7 @@ let rw;addEventListener('resize',()=>{clearTimeout(rw);rw=setTimeout(()=>{if(S.v
  setView(location.hash.slice(1)||'grid');renderAll();
  if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn(e));
  await takeShares();
+ resumeArchives();
  initSync();
 })();
 }

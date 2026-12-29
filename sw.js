@@ -1,5 +1,5 @@
 // Idea Web service worker: offline app shell + receiving shares from other apps.
-const VERSION = 'iw-v2';
+const VERSION = 'iw-v3';
 const SHELL = ['./', './index.html', './config.js', './manifest.webmanifest', './vendor/supabase.js', './vendor/d3.min.js', './icons/icon-192.png', './icons/favicon.png'];
 
 self.addEventListener('install', e => {
