@@ -3,28 +3,35 @@
 Runs on your computer and saves the video or audio from shared links into `./downloads`,
 so the references stay even if the original post is deleted.
 
-## Run it
+## Easiest: double-click
+
+- **Mac:** double-click `start.command`. The first time, if macOS blocks it, right-click it and choose Open.
+- **Windows:** double-click `start.bat`.
+
+The script installs what it needs (Python packages, and cloudflared via Homebrew or winget), creates
+or reuses a token in `.archive_token`, starts the server and opens the Cloudflare tunnel. It prints
+the token and the `https://….trycloudflare.com` address. Leave the window open while you use the app;
+close it to stop.
+
+Then on your phone: tap **Archive** in the top bar, paste the address and token, and tap **Save**.
+Quick-tunnel addresses change each time you start, so you paste the new one then. To keep a fixed
+address, create a named tunnel and put its name in `tunnel_name.txt`; the script will run that instead.
+
+FFmpeg must also be installed (`brew install ffmpeg` or `winget install ffmpeg`) for merged video.
+
+## Run it by hand
 
 ```bash
-pip install -r requirements.txt      # ffmpeg must also be on PATH for merged video
+pip install -r requirements.txt
 export ARCHIVE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export ARCHIVE_ORIGIN="https://xneltharionx.github.io"
 uvicorn archive_server:app --host 127.0.0.1 --port 8787
+cloudflared tunnel --url http://127.0.0.1:8787    # separate terminal
 ```
-
-Keep the token. You enter it once on each phone when you first share a link.
 
 ## Let the phone reach it
 
-The app runs on an HTTPS page, so the phone can only call an HTTPS address. `localhost` on
-the phone means the phone itself, so the server must be exposed at an HTTPS URL, for example:
-
-```bash
-cloudflared tunnel --url http://127.0.0.1:8787    # prints an https://….trycloudflare.com address
-```
-
-Put that address in `config.js` as `archiveEndpoint`. Quick tunnels change address on restart,
-so a named tunnel or Tailscale Funnel is better for daily use.
+The app runs on an HTTPS page, so the phone must call an HTTPS address. `localhost` on the phone
+means the phone itself. The tunnel provides that HTTPS address.
 
 ## API
 

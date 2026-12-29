@@ -1,0 +1,6 @@
+archive-server/.venv/
+archive-server/downloads/
+archive-server/.archive_token
+archive-server/server.log
+archive-server/tunnel_name.txt
+archive-server/__pycache__/

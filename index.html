@@ -148,6 +148,7 @@ button{cursor:pointer}
    <button data-v="grid" class="on" role="tab">Grid</button><button data-v="board" role="tab">Board</button><button data-v="web" role="tab">Web</button>
   </div>
   <button id="sync" title="Sync"><i></i><span>Local</span></button>
+  <button id="archbtn" class="btn" type="button" title="Archive server">Archive</button>
   <input id="q" class="in" type="search" placeholder="Search ideas, links, tags…" aria-label="Search">
   <button id="surprise" class="btn" title="Open a random idea">Surprise me</button>
   <button id="addBtn" class="btn primary">+ Add idea</button>
@@ -195,6 +196,16 @@ button{cursor:pointer}
  <button class="btn" id="starter">Add a starter set</button>
 </div></div>
 
+<div id="archset" class="modal" hidden><div class="box" role="dialog" aria-label="Archive server">
+ <h2><span>Archive server</span> <button class="x" data-close="archset" aria-label="Close">×</button></h2>
+ <form id="archform" style="display:flex;flex-direction:column;gap:10px">
+  <p class="kind" style="margin:0">Paste the HTTPS address and token shown by the start script on your computer. They're saved only on this device.</p>
+  <input id="archurl" class="in" type="url" placeholder="https://your-tunnel.trycloudflare.com" required>
+  <input id="archtok" class="in" type="password" placeholder="Token" required autocomplete="off">
+  <div class="foot"><button class="btn" type="button" id="archforget">Forget</button><button class="btn primary" type="submit">Save</button></div>
+ </form>
+ <p class="kind" id="archmsg" style="margin:0"></p>
+</div></div>
 <div id="auth" class="modal" hidden><div class="box" role="dialog" aria-label="Sync">
  <h2><span id="atitle">Sync your ideas</span> <button class="x" data-close="auth" aria-label="Close">×</button></h2>
  <form id="aform" style="display:flex;flex-direction:column;gap:10px">
@@ -338,6 +349,16 @@ $('#asignup').onclick=async()=>{const email=$('#aemail').value.trim(),password=$
  amsg(data.session?'':'Check your email and tap the confirmation link, then sign in here.')};
 $('#asignout').onclick=async()=>{if(Q.length&&!S.confirmOut){S.confirmOut=true;amsg('Some changes haven’t uploaded yet. Tap Sign out again to sign out anyway.',true);return}S.confirmOut=false;await sb.auth.signOut();$('#auth').hidden=true};
 $('#sync').onclick=openAuth;
+$('#archbtn').onclick=()=>{const c=archiveCfg();$('#archurl').value=c.endpoint||'';$('#archtok').value=c.token||'';$('#archmsg').textContent='';$('#archset').hidden=false};
+$('#archform').onsubmit=async e=>{e.preventDefault();const u=$('#archurl').value.trim().replace(/\/+$/,''),t=$('#archtok').value.trim();
+ if(!/^https:\/\//.test(u)){$('#archmsg').textContent='The address must start with https://';return}
+ $('#archmsg').textContent='Checking…';
+ try{const r=await fetch(u+'/archive/connection-check',{headers:{'x-archive-token':t}});
+  if(r.status===401){$('#archmsg').textContent='Your computer rejected that token. Check it and try again.';return}
+  setArchiveCfg({endpoint:u,token:t});$('#archset').hidden=true;toast('Archive server saved')}
+ catch(err){$('#archmsg').textContent='Can’t reach that address. Make sure the start script is running.'}};
+$('#archforget').onclick=()=>{localStorage.removeItem(ARCHIVE_KEY);$('#archset').hidden=true;toast('Archive server forgotten on this device')};
+
 addEventListener('online',()=>{flush();pull();syncUI()});addEventListener('offline',syncUI);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){pull();flush()}});
 
@@ -405,16 +426,17 @@ async function takeShares(){let all=[];try{all=await idbAll('shares')}catch(e){}
  if(last){toast(n>1?'Saved '+n+' shares to your Inbox':'Saved to your Inbox');openPanel(last)}}
 
 /* ---------- local archive (optional; needs archive-server running) ---------- */
-const archiveBase=()=>String((window.IW_CONFIG&&IW_CONFIG.archiveEndpoint)||'').replace(/\/+$/,'');
+const archiveBase=()=>String(archiveCfg().endpoint||'').replace(/\/+$/,'');
 const ARCHIVE_KEY='iw.archive.v1';
-function archiveToken(){let t=JSON.parse(localStorage.getItem(ARCHIVE_KEY)||'{}').token;
- if(!t){t=(prompt('Archive server token (stored only on this device):')||'').trim();if(!t)return null;localStorage.setItem(ARCHIVE_KEY,JSON.stringify({token:t}))}
- return t}
+function archiveCfg(){try{return JSON.parse(localStorage.getItem(ARCHIVE_KEY)||'{}')}catch(e){return{}}}
+function setArchiveCfg(patch){localStorage.setItem(ARCHIVE_KEY,JSON.stringify({...archiveCfg(),...patch}))}
+function archiveToken(){return archiveCfg().token||''}
 async function queueArchive(id){
- const idea=S.ideas.get(id);if(!idea||!idea.url||!archiveBase())return;
- const token=archiveToken();if(!token)return;
+ const idea=S.ideas.get(id);if(!idea||!idea.url)return;
+ if(!archiveBase()||!archiveToken()){toast('Set up the Archive server (top bar) to keep a local copy.');return}
+ const token=archiveToken();
  try{const r=await fetch(archiveBase()+'/archive',{method:'POST',headers:{'content-type':'application/json','x-archive-token':token},body:JSON.stringify({url:idea.url})});
-  if(r.status===401){localStorage.removeItem(ARCHIVE_KEY);throw new Error('The archive server rejected the token. Try the share again to re-enter it.')}
+  if(r.status===401){setArchiveCfg({token:''});throw new Error('The archive server rejected the token. Update it under Archive.')}
   if(!r.ok)throw new Error('Archive server error '+r.status+'.');
   const {job_id}=await r.json();const cur=S.ideas.get(id);if(!cur)return;
   write('idea',id,{...cur,archive:{job:job_id,status:'queued',at:Date.now()},updated:Date.now()});
@@ -452,10 +474,10 @@ function renderArchive(i){const el=$('#parchive');if(!el)return;const a=i.archiv
  const b=$('#parchopen');if(b)b.onclick=()=>openArchived(i.id)}
 async function openArchived(id){const i=S.ideas.get(id);if(!i||!i.archive||!i.archive.file)return;
  const box=$('#parchview');const token=archiveToken();
- if(!archiveBase()||!token){box.innerHTML='<span class="arch-note">Set the archive server address in config.js first.</span>';return}
+ if(!archiveBase()||!token){box.innerHTML='<span class="arch-note">Set up the Archive server (top bar) first.</span>';return}
  box.innerHTML='<span class="arch-note">Loading from your computer…</span>';
  try{const r=await fetch(archiveBase()+'/downloads/'+encodeURIComponent(i.archive.file),{headers:{'x-archive-token':token}});
-  if(r.status===401){localStorage.removeItem(ARCHIVE_KEY);throw new Error('The archive server rejected the token. Open the file again to re-enter it.')}
+  if(r.status===401){setArchiveCfg({token:''});throw new Error('The archive server rejected the token. Update it under Archive.')}
   if(!r.ok)throw new Error(r.status===404?'That file is no longer on your computer.':'Your computer returned an error ('+r.status+').');
   const blob=await r.blob();const url=URL.createObjectURL(blob);
   const audio=/^audio\//.test(blob.type)||/\.(m4a|mp3|ogg|wav|opus)$/i.test(i.archive.file);
