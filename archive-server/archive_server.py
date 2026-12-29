@@ -37,6 +37,13 @@ from pydantic import BaseModel
 
 log = logging.getLogger("archive")
 
+# Errors and job activity are written to archive-errors.log next to this file.
+LOG_FILE = Path(__file__).resolve().parent / "archive-errors.log"
+_file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+_file_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+log.addHandler(_file_handler)
+log.setLevel(logging.INFO)
+
 DOWNLOAD_DIR = Path(os.environ.get("ARCHIVE_DIR", "./downloads")).resolve()
 TOKEN = os.environ.get("ARCHIVE_TOKEN", "")
 ORIGIN = os.environ.get("ARCHIVE_ORIGIN", "https://xneltharionx.github.io")
@@ -205,6 +212,7 @@ def process_media(url: str) -> Path:
 
 
 def _run(job_id: str, url: str) -> None:
+    log.info("job %s started: %s", job_id, url)
     with _lock:
         _jobs[job_id]["status"] = "running"
     try:
