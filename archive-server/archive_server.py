@@ -15,7 +15,14 @@ Run:
 """
 
 import os
+import re
+import sys
+import shutil
 import uuid
+import zipfile
+import subprocess
+import http.cookiejar
+import urllib.request
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -77,11 +84,93 @@ def _cookie_opts() -> dict:
     return {"cookiesfrombrowser": (browser,)}
 
 
-def process_media(url: str) -> Path:
-    """Download the video or audio at url into DOWNLOAD_DIR and return the file path."""
+_FIREFOX_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+)
+
+
+def resolve_share_link(url: str) -> str:
+    """Turn a Reddit /s/ share link into its full /comments/ address.
+
+    Share links redirect to the real post. If the redirect can't be followed,
+    the original link is returned unchanged and yt-dlp tries it as-is.
+    """
+    parsed = urlparse(url)
+    host = parsed.netloc.lower()
+    if not (host == "reddit.com" or host.endswith(".reddit.com")):
+        return url
+    parts = [p for p in parsed.path.split("/") if p]
+    if "s" not in parts or parts.index("s") < 1:
+        return url
+    req = urllib.request.Request(url, headers={"User-Agent": _BROWSER_UA})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            final = resp.geturl()
+    except Exception:
+        log.warning("could not resolve Reddit share link %s", url)
+        return url
+    if "/comments/" not in urlparse(final).path:
+        return url
+    return final
+
+
+_VREDD_RE = re.compile(r"https://v\.redd\.it/[A-Za-z0-9]+")
+
+
+def _is_reddit(url: str) -> bool:
+    host = urlparse(url).netloc.lower()
+    return host == "reddit.com" or host.endswith(".reddit.com")
+
+
+def reddit_video_from_html(url: str) -> str | None:
+    """Load the Reddit post page with the Firefox login and return its v.redd.it video address."""
+    jar = http.cookiejar.CookieJar()
+    cookies = _cookie_opts()
+    if cookies:
+        from yt_dlp.cookies import extract_cookies_from_browser
+        jar = extract_cookies_from_browser(cookies["cookiesfrombrowser"][0])
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    req = urllib.request.Request(url, headers={"User-Agent": _FIREFOX_UA})
+    try:
+        with opener.open(req, timeout=30) as resp:
+            html = resp.read().decode("utf-8", "replace")
+    except Exception:
+        log.warning("could not load Reddit page %s", url)
+        return None
+    match = _VREDD_RE.search(html)
+    return match.group(0) if match else None
+
+
+def gallery_archive(url: str) -> Path:
+    """Download a photo post with gallery-dl and bundle the images into one zip file."""
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    job_dir = DOWNLOAD_DIR / f"gallery-{uuid.uuid4().hex[:8]}"
+    job_dir.mkdir(parents=True)
+    try:
+        cmd = [sys.executable, "-m", "gallery_dl", "-D", str(job_dir), url]
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        files = [f for f in job_dir.rglob("*") if f.is_file()]
+        if not files:
+            tail = (done.stderr or done.stdout or "").strip()[-300:]
+            raise RuntimeError(f"gallery-dl could not download this post. {tail}")
+        zip_path = DOWNLOAD_DIR / f"{job_dir.name}.zip"
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in sorted(files):
+                zf.write(f, arcname=f.relative_to(job_dir).as_posix())
+        return zip_path.resolve()
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+
+
+def _download_with_ytdlp(url: str) -> Path:
+    """Download one URL with yt-dlp and return the saved file path."""
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     opts = {
         **_cookie_opts(),
+        # Match the Firefox login's browser identity so sites accept the borrowed session.
+        "http_headers": {"User-Agent": _FIREFOX_UA},
         "outtmpl": str(DOWNLOAD_DIR / "%(extractor)s-%(id)s.%(ext)s"),
         "format": "bv*+ba/b",          # best video + audio, else best single file
         "merge_output_format": "mp4",
@@ -97,6 +186,22 @@ def process_media(url: str) -> Path:
         if requested and requested[0].get("filepath"):
             return Path(requested[0]["filepath"]).resolve()
         return Path(ydl.prepare_filename(info)).resolve()
+
+
+def process_media(url: str) -> Path:
+    """Archive a link: yt-dlp first, then fallbacks for Reddit posts and photo posts."""
+    url = resolve_share_link(url)
+    try:
+        return _download_with_ytdlp(url)
+    except Exception as exc:
+        message = str(exc)
+        if _is_reddit(url) and "Reddit API" in message:
+            video = reddit_video_from_html(url)
+            if video:
+                return _download_with_ytdlp(video)
+        if "/photo/" in url or "Unsupported URL" in message:
+            return gallery_archive(url)
+        raise
 
 
 def _run(job_id: str, url: str) -> None:
