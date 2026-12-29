@@ -116,6 +116,9 @@ button{cursor:pointer}
 .arch-status{display:flex;flex-direction:column;gap:2px}
 .arch-note{display:block;font-size:13px;opacity:.7;word-break:break-all}
 .archive video,.archive audio{width:100%;border-radius:10px;margin-top:10px}
+.spot-card{display:flex;gap:12px;align-items:center;margin-top:10px}
+.spot-card img{width:72px;height:72px;border-radius:8px;object-fit:cover;flex:none}
+.spot-card div{display:flex;flex-direction:column;gap:2px;min-width:0}
 .archive .btn{margin-top:10px}
 .open{display:inline-flex;align-items:center;height:44px;padding:0 16px;border-radius:12px;background:var(--acc);color:#fff;font-weight:600;text-decoration:none;margin-top:8px}
 #ptitle{font-size:20px;font-weight:600;border-color:transparent;background:var(--bg)}
@@ -490,6 +493,12 @@ async function openArchived(id){const i=S.ideas.get(id);if(!i||!i.archive||!i.ar
  try{const r=await fetch(archiveBase()+'/downloads/'+encodeURIComponent(i.archive.file),{headers:{'x-archive-token':token}});
   if(r.status===401){setArchiveCfg({token:''});throw new Error('The archive server rejected the token. Update it under Archive.')}
   if(!r.ok)throw new Error(r.status===404?'That file is no longer on your computer.':'Your computer returned an error ('+r.status+').');
+  if(/\.json$/i.test(i.archive.file)){
+   const card=JSON.parse(await r.text());let img='';
+   if(card.cover){const c=await fetch(archiveBase()+'/downloads/'+encodeURIComponent(card.cover),{headers:{'x-archive-token':token}});
+    if(c.ok)img=`<img src="${URL.createObjectURL(await c.blob())}" alt="">`}
+   box.innerHTML=`<div class="spot-card">${img}<div><b>${esc(card.title||'Spotify link')}</b><span class="arch-note">${esc(card.artist||'')}</span><a class="open" href="${esc(card.url||'')}" target="_blank" rel="noopener">Open on Spotify ↗</a></div></div>`;
+   return}
   const blob=await r.blob();const url=URL.createObjectURL(blob);
   const audio=/^audio\//.test(blob.type)||/\.(m4a|mp3|ogg|wav|opus)$/i.test(i.archive.file);
   box.innerHTML=(audio?`<audio controls src="${url}"></audio>`:`<video controls playsinline src="${url}"></video>`)+
