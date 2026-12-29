@@ -29,7 +29,7 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urlparse, urlunparse, urlencode
 from html import unescape
 
 import yt_dlp
@@ -197,19 +197,22 @@ def _is_spotify(url: str) -> bool:
 
 
 def spotify_card(url: str) -> Path:
-    """Save a Spotify link as a reference card: title, artist, link and cover art. No audio."""
+    """Save a Spotify link as a reference card: title, link and cover art. No audio.
+
+    Spotify's track pages are empty until JavaScript runs, so the details come from
+    Spotify's oEmbed endpoint instead.
+    """
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     parsed = urlparse(url)
     clean = urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
-    req = urllib.request.Request(clean, headers={"User-Agent": _FIREFOX_UA})
+    oembed_url = "https://open.spotify.com/oembed?" + urlencode({"url": clean})
+    req = urllib.request.Request(oembed_url, headers={"User-Agent": _FIREFOX_UA})
     with urllib.request.urlopen(req, timeout=30) as resp:
-        page = resp.read().decode("utf-8", "replace")
-    title = _meta_content(page, "og:title")
+        info = json.loads(resp.read().decode("utf-8", "replace"))
+    title = (info.get("title") or "").strip()
     if not title:
-        raise RuntimeError("Could not read the Spotify page details.")
-    description = _meta_content(page, "og:description") or ""
-    artist = description.split(" · ")[0].strip() if description else ""
-    cover_url = _meta_content(page, "og:image")
+        raise RuntimeError("Spotify did not return a title for this link.")
+    cover_url = info.get("thumbnail_url")
     ident = hashlib.sha1(clean.encode()).hexdigest()[:10]
     cover_name = None
     if cover_url:
@@ -221,7 +224,7 @@ def spotify_card(url: str) -> Path:
             (DOWNLOAD_DIR / cover_name).write_bytes(data)
         except Exception:
             log.warning("could not save Spotify cover art for %s", clean)
-    card = {"title": title, "artist": artist, "url": clean, "cover": cover_name}
+    card = {"title": title, "artist": "", "url": clean, "cover": cover_name}
     path = DOWNLOAD_DIR / f"spotify-{ident}.json"
     path.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info("saved Spotify card for %s", clean)
